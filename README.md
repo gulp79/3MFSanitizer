@@ -24,7 +24,7 @@ Bambu Studio stores projects with the 3MF Production Extension and several propr
 
 G-code and sliced previews, `slice_info`, custom G-code, cutter data, the printer/machine profile, and the per-object `.model` files that the Production Extension depends on.
 
-Processing happens entirely in the browser. The file is never uploaded.
+Processing happens entirely in the browser. The file is never uploaded; the site sets no cookies and runs no analytics.
 
 ## Usage
 
