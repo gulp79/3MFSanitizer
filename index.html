@@ -45,11 +45,10 @@
         }
     }
     </script>
-    <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.160.1/three.min.js"></script>
-    <script src="sanitizer.js?v=7"></script>
-    <script src="preview.js?v=4"></script>
+    <script src="sanitizer.js?v=8"></script>
+    <script src="preview.js?v=5"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -159,6 +158,14 @@
         body:has(#messageModal:not(.hidden)) .modal{border-color:var(--err)}
         body:has(#messageModal:not(.hidden)) .modal h3{color:var(--err)}
         #logArea .text-red-500{color:var(--err)}
+        #logArea .mb-1{margin-bottom:.25rem}
+        #logArea .mr-2{margin-right:.5rem}
+        #logArea .font-bold{font-weight:700}
+        #logArea .text-slate-500{color:#64748b}
+        #logArea .text-green-400{color:var(--ok)}
+        #logArea .text-amber-400{color:var(--acc)}
+        .pv-swatches{display:inline-flex;gap:4px;margin-left:4px;vertical-align:middle}
+        .pv-swatch{display:inline-block;width:10px;height:10px;border-radius:2px;border:1px solid #64748b;vertical-align:middle}
     </style>
 </head>
 <body>
@@ -254,8 +261,6 @@
         const logArea = document.getElementById('logArea');
         const actionArea = document.getElementById('actionArea');
         const previewArea = document.getElementById('previewArea');
-        const sourceCanvas = document.getElementById('sourceCanvas');
-        const sanitizedCanvas = document.getElementById('sanitizedCanvas');
         const sourcePreviewMeta = document.getElementById('sourcePreviewMeta');
         const sanitizedPreviewMeta = document.getElementById('sanitizedPreviewMeta');
         const fileNameDisplay = document.getElementById('fileNameDisplay');
@@ -340,15 +345,24 @@
             messageModal.classList.add('hidden');
         }
 
+        function escapeHtml(value) {
+            return String(value == null ? '' : value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
         function fillPreviewMeta(el, preview) {
             if (!el) return;
             const parts = (preview && preview.partCount) || 0;
             const tris = (preview && preview.triangleCount) || 0;
             const swatches = ((preview && preview.palette) || []).map((hex) => {
-                const color = String(hex || '#808080');
-                return `<span class="inline-block w-2.5 h-2.5 rounded-sm border border-slate-500 align-middle" style="background:${color}"></span>`;
+                const raw = String(hex || '#808080').trim();
+                const color = /^#[0-9a-fA-F]{3,8}$/.test(raw) ? raw : '#808080';
+                return `<span class="pv-swatch" style="background:${color}"></span>`;
             }).join('');
-            el.innerHTML = `live mesh · ${tris} tri · ${parts} part${parts === 1 ? '' : 's'} <span class="inline-flex gap-1 ml-1">${swatches}</span>`;
+            el.innerHTML = `live mesh · ${tris} tri · ${parts} part${parts === 1 ? '' : 's'} <span class="pv-swatches">${swatches}</span>`;
         }
 
         async function handleFile(file) {
@@ -367,7 +381,7 @@
             cleanedZipBlob = null;
             setDropBusy(true);
 
-            log(`Loaded file: <strong>${file.name}</strong> (${(file.size / 1024 / 1024).toFixed(2)} MB)`);
+            log(`Loaded file: <strong>${escapeHtml(file.name)}</strong> (${(file.size / 1024 / 1024).toFixed(2)} MB)`);
             log('Initializing 3MF parser...');
 
             try {
@@ -391,16 +405,22 @@
                     previewArea.classList.remove('hidden');
                     fillPreviewMeta(sourcePreviewMeta, sourcePreview);
                     fillPreviewMeta(sanitizedPreviewMeta, sanitizedPreview);
-                    ThreeMFPreview.renderPair(sourceCanvas, sanitizedCanvas, sourcePreview, sanitizedPreview);
-                    log(`Preview ready: source ${sourcePreview.partCount} part(s), sanitized ${sanitizedPreview.partCount} part(s).`);
+                    const previewState = ThreeMFPreview.renderPair(
+                        document.getElementById('sourceCanvas'),
+                        document.getElementById('sanitizedCanvas'),
+                        sourcePreview,
+                        sanitizedPreview
+                    );
+                    const modeNote = previewState && previewState.mode === "canvas2d" ? " (2D fallback — WebGL unavailable)" : "";
+                    log(`Preview ready${modeNote}: source ${sourcePreview.partCount} part(s), sanitized ${sanitizedPreview.partCount} part(s).`);
                 } catch (previewError) {
                     console.error(previewError);
                     previewArea.classList.add('hidden');
-                    log(`<span class="text-amber-400">Preview skipped:</span> ${previewError.message}`);
+                    log(`<span class="text-amber-400">Preview skipped:</span> ${escapeHtml(previewError.message)}`);
                 }
             } catch (error) {
                 console.error(error);
-                log(`<span class="text-red-500">ERROR:</span> ${error.message}`);
+                log(`<span class="text-red-500">ERROR:</span> ${escapeHtml(error.message)}`);
                 showModal('Processing Error', error.message || 'Failed to process the 3MF file. The file might be corrupted or password protected.');
             } finally {
                 setDropBusy(false);

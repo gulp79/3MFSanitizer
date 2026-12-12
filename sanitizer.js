@@ -221,10 +221,10 @@
 
     function parseAttrs(attrStr) {
         const attrs = {};
-        const re = /([:\w.-]+)\s*=\s*"([^"]*)"/g;
+        const re = /([:\w.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
         let m;
         while ((m = re.exec(attrStr || ""))) {
-            attrs[m[1]] = m[2];
+            attrs[m[1]] = m[2] !== undefined ? m[2] : m[3];
         }
         return attrs;
     }
@@ -656,19 +656,24 @@
             .replace(/\s+type\s*=\s*"other"/i, ' type="model"');
     }
 
+    function countMatches(text, re) {
+        const s = String(text);
+        let count = 0;
+        re.lastIndex = 0;
+        while (re.exec(s)) count += 1;
+        return count;
+    }
+
     function countPaintColors(xml) {
-        const matches = String(xml).match(/paint_color="/g);
-        return matches ? matches.length : 0;
+        return countMatches(xml, /paint_color="/g);
     }
 
     function countTriangles(xml) {
-        const matches = String(xml).match(/<triangle\b/g);
-        return matches ? matches.length : 0;
+        return countMatches(xml, /<triangle\b/g);
     }
 
     function countVertices(xml) {
-        const matches = String(xml).match(/<vertex\b/g);
-        return matches ? matches.length : 0;
+        return countMatches(xml, /<vertex\b/g);
     }
 
     function displayColor(hex) {
@@ -1018,7 +1023,7 @@
             rememberObjectMeta(newId, name, extruder, volumes || []);
         }
 
-        function gatherParts(node, wrapper, localTransform) {
+        function gatherParts(node, wrapper, localTransform, seen) {
             if (!node) return [];
             if (node.kind === "mesh") {
                 return [{
@@ -1028,13 +1033,17 @@
                     localTransform: localTransform || "1 0 0 0 1 0 0 0 1 0 0 0"
                 }];
             }
+            const branchSeen = new Set(seen);
+            const mark = pathKey(node.filePath) + "::" + node.objectId;
+            if (branchSeen.has(mark)) return [];
+            branchSeen.add(mark);
             const out = [];
             (node.obj.components || []).forEach((c, index) => {
                 const info = partInfo(wrapper, c.objectid, index);
                 const childPath = c.path ? normalizePath(c.path) : node.filePath;
                 const childLocal = formatTransform(multiplyTransform(localTransform, c.transform));
-                const child = resolveTarget(parsedModels, childPath, c.objectid, c.transform, new Set());
-                out.push(...gatherParts(child, { name: info.name, extruder: info.extruder, parts: [] }, childLocal));
+                const child = resolveTarget(parsedModels, childPath, c.objectid, c.transform, new Set(branchSeen));
+                out.push(...gatherParts(child, { name: info.name, extruder: info.extruder, parts: [] }, childLocal, branchSeen));
             });
             return out;
         }
@@ -1068,7 +1077,7 @@
                 });
                 continue;
             }
-            const parts = gatherParts(resolved, wrapper, "1 0 0 0 1 0 0 0 1 0 0 0");
+            const parts = gatherParts(resolved, wrapper, "1 0 0 0 1 0 0 0 1 0 0 0", new Set());
             if (!parts.length) continue;
             const merged = mergePartsToMesh(parts, materialsId, colors);
             const id = nextId++;
@@ -1429,35 +1438,75 @@
         const project = await loadProject(JSZip, input);
         const palette = asArray(project.bambuSettings.filament_colour);
         const colors = palette.length ? palette : ["#B0B0B0"];
+        const paletteRgb = colors.map((c) => hexToRgb01(c || "#B0B0B0"));
         const placed = collectPlacedParts(project.parsedModels, project.rootRec.relativePath, project.modelSettings);
         const meshes = [];
 
         for (const part of placed) {
             const geom = parseMeshGeometry(part.body);
-            if (!geom.triangles.length) continue;
-            const positions = [];
-            const vertexColors = [];
+            const triCount = geom.triangles.length;
+            if (!triCount) continue;
+
+            const vCount = geom.vertices.length;
+            const M = parseTransform(part.transform);
+            const m0 = M[0], m1 = M[1], m2 = M[2], m9 = M[9];
+            const m3 = M[3], m4 = M[4], m5 = M[5], m10 = M[10];
+            const m6 = M[6], m7 = M[7], m8 = M[8], m11 = M[11];
+
+            const transformedVerts = new Float32Array(vCount * 3);
+            for (let i = 0; i < vCount; i++) {
+                const v = geom.vertices[i];
+                const x = v[0], y = v[1], z = v[2];
+                const vo = i * 3;
+                transformedVerts[vo] = m0 * x + m1 * y + m2 * z + m9;
+                transformedVerts[vo + 1] = m3 * x + m4 * y + m5 * z + m10;
+                transformedVerts[vo + 2] = m6 * x + m7 * y + m8 * z + m11;
+            }
+
+            const positions = new Float32Array(triCount * 9);
+            const vertexColors = new Float32Array(triCount * 9);
             const defaultIdx = stateToMaterialIndex(0, part.extruder, colors.length);
-            for (const tri of geom.triangles) {
+            const paintCache = new Map();
+            let offset = 0;
+
+            for (let t = 0; t < triCount; t++) {
+                const tri = geom.triangles[t];
                 let idx = defaultIdx;
                 if (Number.isInteger(tri.p1)) {
                     idx = Math.min(Math.max(tri.p1, 0), colors.length - 1);
                 } else if (tri.paint) {
-                    idx = stateToMaterialIndex(decodePaintState(tri.paint), part.extruder, colors.length);
+                    let cached = paintCache.get(tri.paint);
+                    if (cached === undefined) {
+                        cached = stateToMaterialIndex(decodePaintState(tri.paint), part.extruder, colors.length);
+                        paintCache.set(tri.paint, cached);
+                    }
+                    idx = cached;
                 }
-                const rgb = hexToRgb01(colors[idx] || "#B0B0B0");
-                const pts = [tri.v1, tri.v2, tri.v3].map((vi) =>
-                    transformPoint(geom.vertices[vi] || [0, 0, 0], part.transform)
-                );
-                for (const p of pts) {
-                    positions.push(p[0], p[1], p[2]);
-                    vertexColors.push(rgb[0], rgb[1], rgb[2]);
+                const rgb = paletteRgb[idx] || paletteRgb[0];
+                const r = rgb[0], g = rgb[1], b = rgb[2];
+                const indices = [tri.v1, tri.v2, tri.v3];
+                for (let k = 0; k < 3; k++) {
+                    const vi = indices[k];
+                    if (vi >= 0 && vi < vCount) {
+                        const vo = vi * 3;
+                        positions[offset] = transformedVerts[vo];
+                        positions[offset + 1] = transformedVerts[vo + 1];
+                        positions[offset + 2] = transformedVerts[vo + 2];
+                    } else {
+                        positions[offset] = m9;
+                        positions[offset + 1] = m10;
+                        positions[offset + 2] = m11;
+                    }
+                    vertexColors[offset] = r;
+                    vertexColors[offset + 1] = g;
+                    vertexColors[offset + 2] = b;
+                    offset += 3;
                 }
             }
             meshes.push({
                 name: part.name,
                 extruder: part.extruder,
-                triangleCount: geom.triangles.length,
+                triangleCount: triCount,
                 positions,
                 colors: vertexColors
             });
