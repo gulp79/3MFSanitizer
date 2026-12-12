@@ -88,7 +88,7 @@ Entry point: `sanitize3mf(JSZip, bytes, { log })` → `{ bytes, report }`.
 
 ## Definition of done
 
-1. The `tests` workflow is green on the branch, or the run is reported as not executable.
+1. The `tests` workflow is green on the branch or the run is reported as not executable.
 2. `?v=` bumped for every changed script.
 3. No new runtime dependency and no new network call.
 4. For behavior changes, the sanitized archive still opens in a slicer.
