@@ -36,7 +36,7 @@ node --test --test-name-pattern="plates" tests/sanitizer.test.js
 
 ## Deployment and CI
 
-- `.github/workflows/test.yml` runs `npm install` and `npm test` on Node 20 for every push and pull request.
+- `.github/workflows/test.yml` runs `npm install` and `npm test` on Node 24 for every push and pull request.
 - GitHub Pages publishes the repository root from `main` on push. No build artifact, no deploy script: what is committed is what goes live.
 - `package-lock.json` is gitignored, so CI installs with `npm install`. `npm ci` fails without a lockfile.
 - Because a push both runs the tests and updates the public site, work on a branch and open a pull request for anything beyond a trivial fix.
